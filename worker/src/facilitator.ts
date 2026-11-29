@@ -1,24 +1,13 @@
 import { SESSION_LIMITS } from '../../src/shared/protocol';
 import { FACILITATOR_BRIEF } from './brief';
 
-const DEFAULT_MODEL = 'gpt-5.6-luna';
-// The reply is two to four sentences because the brief says so, not because
-// of this. On a reasoning model the thinking counts against the ceiling too,
-// and one sized for the reply alone (it was 220) comes back empty whenever
-// the model thinks for longer than that.
+const MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const MAX_COMPLETION_TOKENS = 1500;
-// Low rather than the model's default medium: a short facilitation reply
-// gains little from more, and medium is slower and spends the ceiling.
-const REASONING_EFFORT = 'low';
-
-// Only reasoning models take reasoning_effort; gpt-4o-mini and its kind
-// reject the request outright, and OPENAI_MODEL can name either.
-export function facilitatorRequestBody(model: string, messages: unknown[]): Record<string, unknown> {
-  const body: Record<string, unknown> = { model, max_completion_tokens: MAX_COMPLETION_TOKENS, messages };
-  if (/^(gpt-5|o\d)/.test(model)) body.reasoning_effort = REASONING_EFFORT;
-  return body;
-}
 const FENCE = /```[^\n]*\n[\s\S]*?```/g;
+
+type FacilitatorAI = {
+  run(model: typeof MODEL, input: AiModels[typeof MODEL]['inputs'], options: AiOptions): Promise<unknown>;
+};
 
 export const BOARD_SNAPSHOT_START = '-----BEGIN BOARD SNAPSHOT-----';
 export const BOARD_SNAPSHOT_END = '-----END BOARD SNAPSHOT-----';
@@ -53,31 +42,19 @@ export function buildFacilitatorMessages(input: {
   ];
 }
 
-export async function completeFacilitator(input: {
-  apiKey: string;
-  model?: string;
-  board: string[];
-  roundLines: RoundLine[];
-  priorFacilitator: string[];
-}): Promise<FacilitatorResult> {
-  if (!input.apiKey) return { ok: false };
-
-  const model = input.model?.trim() || DEFAULT_MODEL;
+export async function completeFacilitator(
+  ai: FacilitatorAI,
+  input: Parameters<typeof buildFacilitatorMessages>[0],
+): Promise<FacilitatorResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SESSION_LIMITS.openAiTimeoutMs);
 
   try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + input.apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(facilitatorRequestBody(model, buildFacilitatorMessages(input))),
-      signal: controller.signal,
-    });
-    const data: unknown = await res.json().catch(() => null);
-    if (!res.ok) return { ok: false };
+    const data = await ai.run(MODEL, {
+      messages: buildFacilitatorMessages(input),
+      max_completion_tokens: MAX_COMPLETION_TOKENS,
+      store: false,
+    }, { signal: controller.signal });
     const text = extractContent(data);
     if (!text) return { ok: false };
     return { ok: true, text: stripDashes(text) };
