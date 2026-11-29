@@ -38,6 +38,14 @@ export function parseClientMessage(raw: string): ParseResult {
   }
 
   const msg = data as Record<string, unknown>;
+  const parsed = parseMessage(msg);
+  if ('value' in parsed && typeof msg.session === 'string') {
+    parsed.value.session = msg.session;
+  }
+  return parsed;
+}
+
+function parseMessage(msg: Record<string, unknown>): ParseResult {
   switch (msg.type) {
     case 'join': {
       if (typeof msg.clientId !== 'string' || !CLIENT_ID_RE.test(msg.clientId)) {
@@ -103,6 +111,13 @@ export function parseClientMessage(raw: string): ParseResult {
       if (!isRoundId(msg.roundId)) return { ok: false, message: 'Invalid roundId' };
       return { ok: true, value: { type: 'retry', roundId: msg.roundId } };
     }
+    case 'nudge':
+    case 'close-round': {
+      if (!isRoundId(msg.roundId)) return { ok: false, message: 'Invalid roundId' };
+      return { ok: true, value: { type: msg.type, roundId: msg.roundId } };
+    }
+    case 'reset':
+      return { ok: true, value: { type: 'reset' } };
     case 'ping':
       return { ok: true, value: { type: 'ping' } };
     default:

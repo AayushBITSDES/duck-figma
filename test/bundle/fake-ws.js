@@ -130,6 +130,7 @@ function createHub(opts) {
       sendTo(sock, {
         type: 'snapshot',
         roomId: r.id,
+        session: 'test-session:' + r.id,
         you: { clientId: sock.clientId },
         participants: connected(r),
         messages: r.messages.slice(),

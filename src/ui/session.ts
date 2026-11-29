@@ -7,7 +7,7 @@ import {
   ServerErrorCode,
   ServerMessage,
 } from '../shared/protocol';
-import { requestBoard } from './bridge';
+import { post, requestBoard } from './bridge';
 import { stripDashes } from './render';
 import { iHaveActed, state } from './state';
 
@@ -48,6 +48,7 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let attempt = 0;
 let halt = false;
 let tearingDown = false;
+let roomSession: string | undefined;
 
 function clearTimers() {
   if (pingTimer !== undefined) {
@@ -73,7 +74,12 @@ function clippedBoard(): string[] {
 
 function send(msg: ClientMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-  socket.send(JSON.stringify(msg));
+  if (msg.type === 'join' || msg.type === 'ping') {
+    socket.send(JSON.stringify(msg));
+    return true;
+  }
+  if (state.ws !== 'live') return false;
+  socket.send(JSON.stringify({ ...msg, session: roomSession }));
   return true;
 }
 
@@ -126,7 +132,6 @@ function openSocket(myGen: number) {
     // socket that opens and then dies without one is a failure however
     // healthy the handshake looked, and resetting on open lets that loop run
     // at full speed forever.
-    state.ws = 'live';
     send({
       type: 'join',
       clientId: state.clientId,
@@ -186,6 +191,14 @@ function ingestMessage(message: ChatMessage): ChatMessage {
   };
 }
 
+function clearSessionInput() {
+  state.session += 1;
+  state.draft = '';
+  state.nudgedAt = 0;
+  state.nudgedBy = '';
+  state.nudgedRound = 0;
+}
+
 function applyFrame(raw: unknown) {
   let parsed: ServerMessage;
   try {
@@ -198,7 +211,14 @@ function applyFrame(raw: unknown) {
   if (parsed.type === 'pong') return;
 
   if (parsed.type === 'snapshot') {
+    // Older deployments omit the session ID, so their snapshots cannot
+    // establish that a local draft still belongs to the room.
+    if (state.gotSnapshot && (!parsed.session || parsed.session !== roomSession)) {
+      clearSessionInput();
+    }
+    roomSession = parsed.session;
     state.gotSnapshot = true;
+    state.ws = 'live';
     if (parsed.roomId) state.roomId = parsed.roomId;
     if (parsed.you && parsed.you.clientId) state.clientId = parsed.you.clientId;
     state.participants = parsed.participants || [];
@@ -237,6 +257,12 @@ function applyFrame(raw: unknown) {
     } else if (state.banner && state.banner.code === 'facilitator_failed') {
       state.banner = null;
     }
+  } else if (parsed.type === 'nudged') {
+    state.nudgedBy = parsed.by;
+    state.nudgedRound = state.round.id;
+    // A toast from the plugin reaches someone heads-down in the board, or
+    // with the panel collapsed, where nothing in the panel would.
+    post({ type: 'notify', text: parsed.by + ' is waiting on you in Duck Check-In.' });
   } else if (parsed.type === 'error') {
     if (parsed.code === 'already_acted') {
       state.actedRoundId = state.round.id;
@@ -286,13 +312,14 @@ export function connectSession(roomId: string, clientId: string, displayName: st
     return;
   }
   if (!sameRoom) {
+    if (state.roomId) clearSessionInput();
+    roomSession = undefined;
     state.gotSnapshot = false;
     state.participants = [];
     state.messages = [];
     state.round = { id: 1, status: 'collecting' };
     state.actedRoundId = null;
     state.banner = null;
-    state.draft = '';
   }
   state.roomId = roomId;
   state.clientId = clientId;
@@ -338,15 +365,16 @@ function clearSendFailed() {
 }
 
 async function withBoard<T extends ClientMessage>(build: () => T): Promise<boolean> {
-  if (state.busy) return false;
+  if (state.busy || state.ws !== 'live') return false;
   if (state.round.status !== 'collecting') return false;
   if (iHaveActed()) return false;
   const roundId = state.round.id;
+  const session = state.session;
   const sock = socket;
   state.busy = true;
   paint();
   await requestBoard();
-  if (state.round.id !== roundId || state.round.status !== 'collecting') {
+  if (state.session !== session || state.round.id !== roundId || state.round.status !== 'collecting') {
     state.busy = false;
     paint();
     return false;
@@ -379,12 +407,14 @@ export async function actContribute(text: string): Promise<boolean> {
   const clipped = text.trim().slice(0, SESSION_LIMITS.maxTextLength);
   if (!clipped) return false;
   const pendingDraft = state.draft || text;
+  const session = state.session;
   const ok = await withBoard(() => ({
     type: 'contribute',
     roundId: state.round.id,
     text: clipped,
     board: clippedBoard(),
   }));
+  if (state.session !== session) return false;
   if (ok) {
     state.draft = '';
   } else {
@@ -400,6 +430,33 @@ export async function actPass(): Promise<boolean> {
     roundId: state.round.id,
     board: clippedBoard(),
   }));
+}
+
+export function actNudge() {
+  if (state.round.status !== 'collecting' || !iHaveActed()) return;
+  if (send({ type: 'nudge', roundId: state.round.id })) {
+    state.nudgedAt = Date.now();
+    // Brings the button back once the Worker would let another nudge through.
+    setTimeout(paint, SESSION_LIMITS.nudgeCooldownMs + 50);
+  } else {
+    markSendFailed();
+  }
+  paint();
+}
+
+export function actCloseRound() {
+  if (state.round.status !== 'collecting' || !iHaveActed() || state.round.closesAt) return;
+  if (!send({ type: 'close-round', roundId: state.round.id })) markSendFailed();
+  paint();
+}
+
+// The fresh snapshot the Worker sends everyone is what repaints; this only
+// reports whether the request left.
+export function actReset(): boolean {
+  if (send({ type: 'reset' })) return true;
+  markSendFailed();
+  paint();
+  return false;
 }
 
 export function actRetry() {
