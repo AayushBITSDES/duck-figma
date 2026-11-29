@@ -378,11 +378,11 @@ module.exports = async function run() {
     [html().indexOf('Waiting on Grace Hopper') > -1, html().indexOf('>Nudge Grace<') > -1, html().indexOf('>Go on without Grace<') > -1],
     [true, true, true]);
   el('nudge').onclick();
-  check('Nudge asks the room to nudge this round', heldSock.sent.filter((m) => m.type === 'nudge').pop(), { type: 'nudge', roundId: 2 });
+  check('Nudge asks the room to nudge this round', heldSock.sent.filter((m) => m.type === 'nudge').pop(), { type: 'nudge', roundId: 2, session: 's1' });
   check('and says it did, switched off for the cooldown', /id="nudge"[^>]*\sdisabled[^>]*>Nudged</.test(html()), true);
   el('close-round').onclick();
   check('Go on without asks the room to start the countdown',
-    heldSock.sent.filter((m) => m.type === 'close-round').pop(), { type: 'close-round', roundId: 2 });
+    heldSock.sent.filter((m) => m.type === 'close-round').pop(), { type: 'close-round', roundId: 2, session: 's1' });
 
   heldSock.incoming({ type: 'round', round: { id: 2, status: 'collecting', closesAt: Date.now() + 20_000 } });
   check('the countdown replaces the offer', [html().indexOf('Going on without Grace Hopper') > -1, html().indexOf('id="nudge"') > -1], [true, false]);
@@ -458,6 +458,23 @@ module.exports = async function run() {
   legacySock.incoming(Object.assign({}, resetSnap, { session: undefined }));
   check('a reset from a Worker without session names still drops the nudge and the draft',
     [html().indexOf('Grace is waiting on you.') > -1, legacy.state.draft], [false, '']);
+
+  const legacyRejoin = boot();
+  live(legacyRejoin, { session: undefined }).incoming({ type: 'nudged', by: 'Grace' });
+  legacyRejoin.state.draft = 'typed before the legacy connection dropped';
+  const legacyRejoinSock = await reconnect();
+  legacyRejoinSock.incoming(Object.assign({}, resetSnap, { session: undefined }));
+  check('a reconnect to an unnamed session drops the previous draft and nudge',
+    [legacyRejoin.state.draft, legacyRejoin.state.nudgedBy], ['', '']);
+
+  const confirming = boot();
+  const confirmingSock = live(confirming);
+  confirming.openSettings();
+  el('new-session').onclick();
+  confirmingSock.incoming(resetSnap);
+  el('new-session').onclick();
+  check('a peer reset requires a fresh confirmation',
+    confirmingSock.sent.some((m) => m.type === 'reset'), false);
 
   const rejoin = boot();
   live(rejoin, { messages: roundOneMsgs }).incoming({ type: 'nudged', by: 'Grace' });

@@ -146,6 +146,10 @@ export class Room extends DurableObject<Env> {
       this.send(ws, { type: 'pong' });
       return;
     }
+    if (msg.session !== undefined && msg.session !== this.record.session) {
+      this.sendError(ws, 'stale_round', 'That session has already ended.');
+      return;
+    }
     if (msg.type === 'retry') {
       await this.handleRetry(ws, msg.roundId);
       return;
@@ -483,7 +487,7 @@ export class Room extends DurableObject<Env> {
   // cleared, so nobody reconnects: every panel just gets a fresh snapshot.
   private handleReset(ws: WebSocket): void {
     if (this.facilitating || this.record.round.status === 'thinking') {
-      this.sendError(ws, 'round_locked', 'The duck is replying. Start a new session once it has.');
+      this.sendError(ws, 'reset_locked', 'The duck is replying. Start a new session once it has.');
       return;
     }
     const att = this.attachment(ws);

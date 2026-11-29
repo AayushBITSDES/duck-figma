@@ -76,7 +76,8 @@ export function paintSession() {
   if (state.mode === 'settings') {
     // Settings holds still under every frame, except that New session only
     // works while connected, so it follows the connection.
-    if (canReset() !== paintedCanReset) {
+    if (canReset() !== paintedCanReset || (resetArmed && resetArmed.session !== state.session)) {
+      resetArmed = null;
       const prev = captureFocus();
       showSettings();
       restoreFocus(prev);
@@ -127,17 +128,18 @@ export function showConnecting() {
 // A new session clears the chat for everyone, so it takes a second tap within
 // this long. A confirm() dialog is not an option: Figma blocks them in plugins.
 const RESET_CONFIRM_MS = 4000;
-let resetArmedUntil = 0;
+let resetArmed: { session: number; until: number } | null = null;
 // Set when the second tap could not send, so this screen says nothing was
 // cleared rather than leaving for a chat that is still the old one.
 let resetFailed = false;
 let paintedCanReset = false;
 
 function canReset(): boolean {
-  return state.ws === 'live' && state.gotSnapshot;
+  return state.ws === 'live' && state.round.status !== 'thinking';
 }
 
 export function openSettings() {
+  resetArmed = null;
   resetFailed = false;
   showSettings();
 }
@@ -146,7 +148,7 @@ export function showSettings() {
   setMode('settings');
   // Back lives in the header, the way Figma's own sub-panels do it, so the
   // screen needs no footer at all.
-  const armed = Date.now() < resetArmedUntil;
+  const armed = resetArmed?.session === state.session && Date.now() < resetArmed.until;
   paintedCanReset = canReset();
   render(tpl('t-settings', {
     header: tpl('t-settings-header', { min: minimizeButton() }),
@@ -170,23 +172,23 @@ export function showSettings() {
   const fresh = document.getElementById('new-session');
   if (fresh) {
     fresh.onclick = () => {
-      if (Date.now() < resetArmedUntil) {
-        resetArmedUntil = 0;
+      if (!canReset()) return;
+      if (armed && resetArmed?.session === state.session && Date.now() < resetArmed.until) {
+        resetArmed = null;
         resetFailed = !actReset();
         if (resetFailed) showSettings();
         else showSession({ focus: true });
         return;
       }
       resetFailed = false;
-      resetArmedUntil = Date.now() + RESET_CONFIRM_MS;
+      const confirmation = { session: state.session, until: Date.now() + RESET_CONFIRM_MS };
+      resetArmed = confirmation;
       showSettings();
-      // Quietly disarm if the second tap never comes.
       setTimeout(() => {
-        if (state.mode === 'settings' && resetArmedUntil && Date.now() >= resetArmedUntil) {
-          resetArmedUntil = 0;
-          showSettings();
-        }
-      }, RESET_CONFIRM_MS + 50);
+        if (resetArmed !== confirmation) return;
+        resetArmed = null;
+        if (state.mode === 'settings') showSettings();
+      }, RESET_CONFIRM_MS);
     };
     if (armed) fresh.focus();
   }
@@ -703,16 +705,14 @@ function paintSessionScreen(kind: Composer, focus?: boolean) {
 }
 
 export function showSession(opts?: { focus?: boolean }) {
-  // A half-typed answer belongs to the session it was typed in. It is
-  // dropped here rather than when the snapshot lands, because captureComposer
-  // would read it straight back out of the textarea still on screen.
-  if (state.session !== shownSession) state.draft = '';
-  else captureComposer();
+  // Rebuild after a reset so the old textarea cannot repopulate the draft.
+  const sameSession = state.session === shownSession;
+  if (sameSession) captureComposer();
   shownSession = state.session;
   const prevFocus = captureFocus();
   const kind = composerKind();
   const focus = !!(opts && opts.focus);
-  const canPatch = state.mode === 'session' && !state.minimized && sessionDomReady() && !threadShrank();
+  const canPatch = sameSession && state.mode === 'session' && !state.minimized && sessionDomReady() && !threadShrank();
 
   setMode('session');
   // render() swallows paints while collapsed. Do not bookkeep that as a

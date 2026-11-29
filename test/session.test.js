@@ -77,7 +77,7 @@ module.exports = async function run() {
     clientId: 'client-1',
     displayName: 'Ada Lovelace',
   });
-  check('and reports itself live', b.state.ws, 'live');
+  check('and waits for the snapshot before going live', b.state.ws, 'connecting');
 
   // --- snapshots, presence, messages, rounds --------------------------------
   ws.last().incoming(snapshot({
@@ -88,6 +88,7 @@ module.exports = async function run() {
     }],
   }));
   check('a snapshot marks the session ready', b.state.gotSnapshot, true);
+  check('and reports itself live', b.state.ws, 'live');
   check('and takes participants from the server', b.state.participants.length, 1);
   check('and the opening round', b.state.round, { id: 1, status: 'collecting' });
   check('and the backlog', b.state.messages[0].text, 'Ada Lovelace joined');
@@ -165,6 +166,21 @@ module.exports = async function run() {
       board: ['nav | search', 'onboarding copy'],
     });
   check('and counts as this client\'s action for the round', b.state.actedRoundId, 1);
+
+  b = boot();
+  deliver(identity());
+  ws.last().open();
+  ws.last().incoming(snapshot({ session: 'before-reset' }));
+  pending = b.session.actContribute('Old contribution');
+  ws.last().incoming(snapshot({ session: 'after-reset' }));
+  await flushBoard(['Old board']);
+  check('a reset cancels a contribution waiting for board data', await pending, false);
+  check('and does not restore the old contribution to the draft', b.state.draft, '');
+  check('and sends no old-session contribution', ws.last().sent.some((m) => m.type === 'contribute'), false);
+  pending = b.session.actSetState('thinking');
+  await flushBoard();
+  await pending;
+  check('the next action uses the new session ID', ws.last().sent.find((m) => m.type === 'set-state').session, 'after-reset');
 
   b = boot();
   deliver(identity());

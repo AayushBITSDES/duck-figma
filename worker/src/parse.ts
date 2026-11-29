@@ -38,6 +38,14 @@ export function parseClientMessage(raw: string): ParseResult {
   }
 
   const msg = data as Record<string, unknown>;
+  const parsed = parseMessage(msg);
+  if ('ok' in parsed && parsed.ok && typeof msg.session === 'string') {
+    parsed.value.session = msg.session;
+  }
+  return parsed;
+}
+
+function parseMessage(msg: Record<string, unknown>): ParseResult {
   switch (msg.type) {
     case 'join': {
       if (typeof msg.clientId !== 'string' || !CLIENT_ID_RE.test(msg.clientId)) {

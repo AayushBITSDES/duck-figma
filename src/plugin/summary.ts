@@ -73,27 +73,18 @@ function tagSummary(sticky: StickyNode, page: PageNode) {
 let queue: Promise<void> = Promise.resolve();
 
 export function updateSummary(raw: string): Promise<void> {
-  queue = queue.then(
-    () => runUpdate(raw),
-    () => runUpdate(raw)
-  );
+  const page = figma.currentPage;
+  const at = { ...figma.viewport.center };
+  const update = () => runUpdate(raw, page, at);
+  queue = queue.then(update, update);
   return queue;
 }
 
 // One living sticky on the current page. Create if missing, otherwise write
 // in place. The node is left on the board when the session ends; the Worker
 // chat is what expires.
-async function runUpdate(raw: string) {
+async function runUpdate(raw: string, startedOn: PageNode, at: Vector) {
   const text = typeof raw === 'string' ? raw : String(raw || '');
-  // Every lookup below would otherwise read figma.currentPage, which the user
-  // can change under us during any await. Pin the page we started on so a
-  // page switch mid-write cannot adopt the new page's summary, delete the
-  // sticky we just made on the old one, and stamp this text over someone
-  // else's.
-  const startedOn = figma.currentPage;
-  // Where the user was looking when they clicked, for the same reason: after
-  // a page switch, figma.viewport describes the other page.
-  const at = { x: figma.viewport.center.x, y: figma.viewport.center.y };
   let sticky: StickyNode | null = null;
   let created = false;
   try {

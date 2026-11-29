@@ -425,6 +425,16 @@ module.exports = async function run() {
   check('a double click writes one sticky, not two', sumEnv.stickies.length, 1);
   check('and the later click is what survives', sumEnv.stickies[0].text.characters, 'Second click');
 
+  ({ env: sumEnv, mod: summary } = loadPlugin('summary', { cx: 0, cy: 0 }));
+  const clickedPage = sumEnv.figma.currentPage;
+  const queuedFirst = summary.updateSummary('First queued click');
+  const queuedSecond = summary.updateSummary('Second queued click');
+  sumEnv.figma.currentPage = { type: 'PAGE' };
+  await Promise.all([queuedFirst, queuedSecond]);
+  check('queued clicks use the page that was open when clicked',
+    [sumEnv.stickies.length, sumEnv.stickies[0].parent === clickedPage, sumEnv.stickies[0].text.characters],
+    [1, true, 'Second queued click']);
+
   // Same race across the network: a collaborator's summary syncs in while
   // our own font load is still pending.
   ({ env: sumEnv, mod: summary } = loadPlugin('summary'));

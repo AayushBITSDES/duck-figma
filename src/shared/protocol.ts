@@ -31,7 +31,7 @@ export interface ChatMessage {
   mood?: Mood;
 }
 
-export type ClientMessage =
+export type ClientMessage = (
   | { type: 'join'; clientId: string; displayName: string }
   | { type: 'set-state'; roundId: number; mood: Mood; board?: string[] }
   | { type: 'contribute'; roundId: number; text: string; board?: string[] }
@@ -43,7 +43,8 @@ export type ClientMessage =
   | { type: 'close-round'; roundId: number }
   // Clears the chat and starts round 1 for everyone in the room.
   | { type: 'reset' }
-  | { type: 'ping' };
+  | { type: 'ping' }
+) & { session?: string };
 
 export type ServerErrorCode =
   | 'bad_request'
@@ -51,6 +52,7 @@ export type ServerErrorCode =
   | 'already_acted'
   | 'stale_round'
   | 'round_locked'
+  | 'reset_locked'
   | 'session_cap'
   | 'rate_limited'
   | 'facilitator_failed';
@@ -62,7 +64,7 @@ export type ServerMessage =
       // Changes only when the room starts over (a new session, or a wipe
       // after everyone left), so a panel can tell that from a reconnect,
       // however much it missed while away.
-      session: string;
+      session?: string;
       you: { clientId: string };
       participants: Participant[];
       messages: ChatMessage[];

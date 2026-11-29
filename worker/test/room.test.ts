@@ -532,6 +532,25 @@ describe('global OpenAI limiter', () => {
 });
 
 describe('new session', () => {
+  it('rejects old actions after a reset reuses the round number', async () => {
+    const id = roomId('stale-session');
+    const alex = await join(id, 'Alex', 'alex');
+    const sam = await join(id, 'Sam', 'sam');
+    const before = sam.log.find((m) => m.type === 'snapshot')?.session;
+    expect(before).toBeTruthy();
+
+    alex.send({ type: 'reset' });
+    const snapshot = await sam.until('snapshot');
+    if (snapshot.type !== 'snapshot') throw new Error('expected snapshot');
+    expect(snapshot.round.id).toBe(1);
+    sam.send({ type: 'contribute', roundId: 1, session: before, text: 'Old contribution' });
+    const rejected = await sam.until('error');
+    expect(rejected.type === 'error' && rejected.code).toBe('stale_round');
+
+    sam.send({ type: 'contribute', roundId: 1, session: snapshot.session, text: 'New contribution' });
+    expect((await alex.untilMessageKind('contribution')).text).toBe('New contribution');
+  });
+
   it('clears the chat and the round for everyone, and keeps them connected', async () => {
     const id = roomId('reset');
     const alex = await join(id, 'Alex', 'alex');

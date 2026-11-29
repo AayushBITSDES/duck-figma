@@ -48,6 +48,7 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let attempt = 0;
 let halt = false;
 let tearingDown = false;
+let roomSession: string | undefined;
 
 function clearTimers() {
   if (pingTimer !== undefined) {
@@ -73,7 +74,12 @@ function clippedBoard(): string[] {
 
 function send(msg: ClientMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-  socket.send(JSON.stringify(msg));
+  if (msg.type === 'join' || msg.type === 'ping') {
+    socket.send(JSON.stringify(msg));
+    return true;
+  }
+  if (state.ws !== 'live') return false;
+  socket.send(JSON.stringify({ ...msg, session: roomSession }));
   return true;
 }
 
@@ -110,7 +116,6 @@ function openSocket(myGen: number) {
     return;
   }
   closeSocket();
-  socketHasSnapshot = false;
   state.ws = 'connecting';
   paint();
   let next: WebSocket;
@@ -127,7 +132,6 @@ function openSocket(myGen: number) {
     // socket that opens and then dies without one is a failure however
     // healthy the handshake looked, and resetting on open lets that loop run
     // at full speed forever.
-    state.ws = 'live';
     send({
       type: 'join',
       clientId: state.clientId,
@@ -187,21 +191,12 @@ function ingestMessage(message: ChatMessage): ChatMessage {
   };
 }
 
-// The name the Worker gave the session on screen. The thread cannot stand in
-// for it: after a long enough absence a reconnect snapshot shares no turns
-// with what is here (both sides keep only the last maxMessages), and a reset
-// during round 1 keeps the round number.
-let roomSession = '';
-// The Worker answers a join with one snapshot, and the only other time it
-// sends one is a reset. So a second snapshot on the same socket is a new
-// session whatever it carries, which also covers a Worker that predates
-// session names.
-let socketHasSnapshot = false;
-
-function isNewSession(snap: Extract<ServerMessage, { type: 'snapshot' }>): boolean {
-  if (socketHasSnapshot) return true;
-  if (snap.round.id < state.round.id) return true;
-  return !!(snap.session && roomSession && snap.session !== roomSession);
+function clearSessionInput() {
+  state.session += 1;
+  state.draft = '';
+  state.nudgedAt = 0;
+  state.nudgedBy = '';
+  state.nudgedRound = 0;
 }
 
 function applyFrame(raw: unknown) {
@@ -216,17 +211,14 @@ function applyFrame(raw: unknown) {
   if (parsed.type === 'pong') return;
 
   if (parsed.type === 'snapshot') {
-    if (state.gotSnapshot && isNewSession(parsed)) {
-      state.session += 1;
-      // The Worker forgets its nudge cooldowns on a reset, and a nudge from
-      // round 1 of the old session would otherwise show in round 1 of this one.
-      state.nudgedAt = 0;
-      state.nudgedBy = '';
-      state.nudgedRound = 0;
+    // Older deployments omit the session ID, so their snapshots cannot
+    // establish that a local draft still belongs to the room.
+    if (state.gotSnapshot && (!parsed.session || parsed.session !== roomSession)) {
+      clearSessionInput();
     }
+    roomSession = parsed.session;
     state.gotSnapshot = true;
-    socketHasSnapshot = true;
-    if (parsed.session) roomSession = parsed.session;
+    state.ws = 'live';
     if (parsed.roomId) state.roomId = parsed.roomId;
     if (parsed.you && parsed.you.clientId) state.clientId = parsed.you.clientId;
     state.participants = parsed.participants || [];
@@ -320,13 +312,14 @@ export function connectSession(roomId: string, clientId: string, displayName: st
     return;
   }
   if (!sameRoom) {
+    if (state.roomId) clearSessionInput();
+    roomSession = undefined;
     state.gotSnapshot = false;
     state.participants = [];
     state.messages = [];
     state.round = { id: 1, status: 'collecting' };
     state.actedRoundId = null;
     state.banner = null;
-    state.draft = '';
   }
   state.roomId = roomId;
   state.clientId = clientId;
@@ -372,15 +365,16 @@ function clearSendFailed() {
 }
 
 async function withBoard<T extends ClientMessage>(build: () => T): Promise<boolean> {
-  if (state.busy) return false;
+  if (state.busy || state.ws !== 'live') return false;
   if (state.round.status !== 'collecting') return false;
   if (iHaveActed()) return false;
   const roundId = state.round.id;
+  const session = state.session;
   const sock = socket;
   state.busy = true;
   paint();
   await requestBoard();
-  if (state.round.id !== roundId || state.round.status !== 'collecting') {
+  if (state.session !== session || state.round.id !== roundId || state.round.status !== 'collecting') {
     state.busy = false;
     paint();
     return false;
@@ -413,12 +407,14 @@ export async function actContribute(text: string): Promise<boolean> {
   const clipped = text.trim().slice(0, SESSION_LIMITS.maxTextLength);
   if (!clipped) return false;
   const pendingDraft = state.draft || text;
+  const session = state.session;
   const ok = await withBoard(() => ({
     type: 'contribute',
     roundId: state.round.id,
     text: clipped,
     board: clippedBoard(),
   }));
+  if (state.session !== session) return false;
   if (ok) {
     state.draft = '';
   } else {
