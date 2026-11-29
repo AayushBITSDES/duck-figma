@@ -94,7 +94,7 @@ export const SESSION_LIMITS = {
   maxClientMessagesPerWindow: 20,
   clientMessageWindowMs: 10_000,
   reconnectWindowMs: 30_000,
-  openAiTimeoutMs: 20_000,
+  inferenceTimeoutMs: 30_000,
   maxOpenAiCallsPerWindow: 10,
   openAiCallWindowMs: 10 * 60 * 1000,
   maxUnjoinedSockets: 8,

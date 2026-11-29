@@ -163,7 +163,12 @@ describe('rounds', () => {
     expect(samDuck).toEqual(duck);
     expect(runInference).toHaveBeenCalledExactlyOnceWith(
       '@cf/google/gemma-4-26b-a4b-it',
-      expect.objectContaining({ messages: expect.any(Array), max_completion_tokens: 1500 }),
+      expect.objectContaining({
+        messages: expect.any(Array),
+        max_completion_tokens: 512,
+        chat_template_kwargs: { enable_thinking: false },
+        store: false,
+      }),
       { signal: expect.any(AbortSignal) },
     );
     expect(alex.log.filter((m) => m.type === 'message' && m.message.kind === 'facilitator')).toHaveLength(1);

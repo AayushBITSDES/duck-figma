@@ -2,7 +2,7 @@ import { SESSION_LIMITS } from '../../src/shared/protocol';
 import { FACILITATOR_BRIEF } from './brief';
 
 const MODEL = '@cf/google/gemma-4-26b-a4b-it';
-const MAX_COMPLETION_TOKENS = 1500;
+const MAX_COMPLETION_TOKENS = 512;
 const FENCE = /```[^\n]*\n[\s\S]*?```/g;
 
 type FacilitatorAI = {
@@ -47,18 +47,23 @@ export async function completeFacilitator(
   input: Parameters<typeof buildFacilitatorMessages>[0],
 ): Promise<FacilitatorResult> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SESSION_LIMITS.openAiTimeoutMs);
+  const timer = setTimeout(() => controller.abort(), SESSION_LIMITS.inferenceTimeoutMs);
 
   try {
     const data = await ai.run(MODEL, {
       messages: buildFacilitatorMessages(input),
       max_completion_tokens: MAX_COMPLETION_TOKENS,
+      chat_template_kwargs: { enable_thinking: false },
       store: false,
     }, { signal: controller.signal });
     const text = extractContent(data);
-    if (!text) return { ok: false };
+    if (!text) {
+      console.warn('Duck inference returned no usable reply');
+      return { ok: false };
+    }
     return { ok: true, text: stripDashes(text) };
   } catch {
+    console.warn(controller.signal.aborted ? 'Duck inference timed out' : 'Duck inference request failed');
     return { ok: false };
   } finally {
     clearTimeout(timer);
