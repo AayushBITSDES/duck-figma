@@ -208,6 +208,7 @@ module.exports = async function run() {
   ws.last().incoming({
     type: 'snapshot',
     roomId: 'file:abc',
+    session: 's1',
     you: { clientId: 'client-1' },
     participants: [
       { clientId: 'client-1', displayName: 'Ada', status: 'pending' },
@@ -247,6 +248,7 @@ module.exports = async function run() {
   ws.last().incoming({
     type: 'snapshot',
     roomId: 'file:abc',
+    session: 's1',
     you: { clientId: 'client-1' },
     participants: [{ clientId: 'client-1', displayName: 'Ada', status: 'pending' }],
     messages: [],
