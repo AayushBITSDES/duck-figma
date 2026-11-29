@@ -11,7 +11,7 @@ import type {
 } from '../../src/shared/protocol';
 import { REPLACED_CLOSE_REASON, SESSION_LIMITS } from '../../src/shared/protocol';
 import { GLOBAL_LIMITER_INSTANCE } from './limiter';
-import { completeFacilitator } from './openai';
+import { completeFacilitator } from './facilitator';
 import { parseClientMessage, sanitizeDisplayName } from './parse';
 
 const GLOBAL_OPENAI_CAP_MESSAGE = 'The facilitator is at its demo limit. Try again later.';
@@ -535,9 +535,7 @@ export class Room extends DurableObject<Env> {
         .filter((m) => m.kind === 'facilitator')
         .map((m) => m.text);
 
-      const result = await completeFacilitator({
-        apiKey: this.env.OPENAI_API_KEY,
-        model: this.env.OPENAI_MODEL,
+      const result = await completeFacilitator(this.env.AI, {
         board: this.record.board,
         roundLines,
         priorFacilitator,

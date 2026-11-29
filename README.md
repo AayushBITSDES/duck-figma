@@ -27,9 +27,9 @@ npm run verify
 
 ## Test locally in FigJam
 
-1. Create `worker/.dev.vars` containing `OPENAI_API_KEY=...`. This file is
-   ignored by Git; never commit or paste the key into plugin code.
-2. Start the local backend:
+1. Sign in to Cloudflare with `npx wrangler login` from `worker/`. The local
+   Worker uses your Cloudflare account for Workers AI requests.
+2. Start the local backend from the repository root:
 
    ```sh
    npm --prefix worker run dev
@@ -58,12 +58,11 @@ Set `USE_LOCAL_WORKER` back to `false` and rebuild before committing.
 
 ## Deploy the Worker
 
-Authenticate Wrangler, add the secret, and deploy:
+Authenticate Wrangler and deploy:
 
 ```sh
 cd worker
 npx wrangler login
-npx wrangler secret put OPENAI_API_KEY
 npm run deploy
 ```
 
@@ -72,6 +71,5 @@ is already in `manifest.json` and `src/ui/session.ts`. If it changes, update
 both places and run `npm run verify`. They must match or Figma will block
 the WebSocket.
 
-The plugin never receives the OpenAI key. The Worker selects the model through
-its non-secret `OPENAI_MODEL` setting, currently `gpt-5.6-luna` at low
-reasoning effort.
+The Worker calls Gemma 4 26B A4B through the Workers AI binding. The app
+requires no model API key.
